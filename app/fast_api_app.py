@@ -111,6 +111,16 @@ def lookup_external_reference(topic: str):
     """Fetch external reference evidence and canonical summary for a topic."""
     return lookup_reference_evidence(topic)
 
+@app.get("/memory/metrics", tags=["RecallLedger Enterprise Product"])
+def get_operational_metrics():
+    """Retrieve real-time memory engine reliability, accuracy, and operational metrics."""
+    return memory_service.get_metrics()
+
+@app.post("/memory/purge", tags=["RecallLedger Enterprise Product"])
+def purge_user_facts(subject: str):
+    """GDPR/CCPA compliance endpoint: Purges all stored facts for a specific subject/user."""
+    return memory_service.purge_subject_memories(subject)
+
 
 
 # Main execution

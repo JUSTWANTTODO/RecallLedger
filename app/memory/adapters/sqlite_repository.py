@@ -105,3 +105,12 @@ class SQLiteMemoryRepository(MemoryRepository):
             current_id = fact.superseded_by
                 
         return history
+
+    def purge_by_subject(self, subject: str) -> int:
+        """Purges (marks FORGOTTEN) facts matching subject for GDPR compliance."""
+        with self._conn:
+            cursor = self._conn.execute(
+                "UPDATE facts SET status = ? WHERE LOWER(subject) = LOWER(?)",
+                (FactStatus.FORGOTTEN.value, subject.strip()),
+            )
+            return cursor.rowcount

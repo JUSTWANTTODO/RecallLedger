@@ -29,3 +29,8 @@ class MemoryRepository(ABC):
     def get_history(self, fact_id: str) -> List[Fact]:
         """Retrieves the history chain of a fact (from original to current)."""
         pass
+
+    @abstractmethod
+    def purge_by_subject(self, subject: str) -> int:
+        """Purges facts matching subject for privacy/GDPR compliance."""
+        pass
