@@ -23,20 +23,21 @@ def test_list_facts_endpoint(client):
 
 
 def test_history_endpoint(client):
-    # Create fact 1
-    memory_service.record_interaction("I like green tea.", interaction_id="tea_1")
+    # Create fact 1 on single-valued property
+    memory_service.record_interaction("I live in Austin.", interaction_id="res_1")
     all_facts = memory_service.get_all_facts(FactStatus.ACTIVE)
-    initial_fact = next(f for f in all_facts if f.object_ == "green tea")
+    initial_fact = next(f for f in all_facts if f.object_ == "Austin")
     
     # Supersede with fact 2
-    memory_service.record_interaction("I like black tea.", interaction_id="tea_2")
+    memory_service.record_interaction("I moved to Boulder.", interaction_id="res_2")
     
     # Query history of the initial fact
     response = client.get(f"/memory/facts/{initial_fact.id}/history")
     assert response.status_code == 200
     history = response.json()
     assert len(history) == 2
-    assert history[0]["object_"] == "green tea"
+    assert history[0]["object_"] == "Austin"
     assert history[0]["status"] == "superseded"
-    assert history[1]["object_"] == "black tea"
+    assert history[1]["object_"] == "Boulder"
     assert history[1]["status"] == "active"
+

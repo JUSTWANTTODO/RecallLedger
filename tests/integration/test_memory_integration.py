@@ -3,6 +3,13 @@ from app.agent import recall_memory, store_memory, memory_service
 from app.memory.domain import FactStatus
 
 
+@pytest.fixture(autouse=True)
+def clean_memory():
+    memory_service.purge_user_memory(subject="User")
+    yield
+    memory_service.purge_user_memory(subject="User")
+
+
 def test_agent_memory_flow():
     # 1. Initially recall should return no relevant memories
     res = recall_memory("Where do I live?")

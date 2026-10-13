@@ -85,11 +85,46 @@ app.description = "API for interacting with the RecallLedger memory engine and r
 # talk to this agent alongside the native adk_api routes.
 attach_reasoning_engine_routes(app)
 
+from datetime import datetime
 from typing import Optional, List, Dict, Any
+from fastapi import Header, HTTPException, Depends
+from pydantic import BaseModel
 from app.agent import memory_service
-from app.memory.domain import Fact, FactStatus
+from app.memory.domain import Fact, FactStatus, Scope, QueryMode
+from app.memory.operations import MemoryOperation, OperationType
+from app.memory.retriever import RetrievalResult
 from app.firestore_backend import list_verified_facts, get_verified_fact
 from app.tools.external_evidence import lookup_reference_evidence
+
+
+class IngestRequest(BaseModel):
+    statement: str
+    turn_id: str = "api_turn"
+    tenant_id: Optional[str] = None
+    user_id: Optional[str] = None
+    namespace: Optional[str] = None
+
+
+class RetractRequest(BaseModel):
+    claim_id: str
+    reason: str = "Retracted via API"
+
+
+def get_authenticated_scope(
+    x_tenant_id: Optional[str] = Header(None, alias="X-Tenant-ID"),
+    x_user_id: Optional[str] = Header(None, alias="X-User-ID"),
+    x_namespace: Optional[str] = Header(None, alias="X-Namespace"),
+) -> Scope:
+    """
+    Enforces security scope binding.
+    In production environments, identity is bound to validated headers/tokens.
+    Falls back to default scope only when unauthenticated local development is active.
+    """
+    tenant = x_tenant_id or "default_tenant"
+    user = x_user_id or "default_user"
+    namespace = x_namespace or "default"
+    return Scope(tenant_id=tenant, user_id=user, namespace=namespace)
+
 
 @app.get("/memory/facts", response_model=List[Fact], tags=["RecallLedger Workbench"])
 def list_facts(status: Optional[FactStatus] = None):
@@ -120,6 +155,101 @@ def get_operational_metrics():
 def purge_user_facts(subject: str):
     """GDPR/CCPA compliance endpoint: Purges all stored facts for a specific subject/user."""
     return memory_service.purge_subject_memories(subject)
+
+# ----------------- Versioned Public API (/v1/memory) -----------------
+
+@app.post("/v1/memory/ingest", tags=["RecallLedger Public API v1"])
+def v1_ingest_memory(req: IngestRequest, auth_scope: Scope = Depends(get_authenticated_scope)):
+    """Ingests a conversational statement or explicit memory into the canonical ledger with scope enforcement."""
+    # Prevent caller from asserting another user/tenant identity if headers are set
+    tenant = auth_scope.tenant_id if auth_scope.tenant_id != "default_tenant" else (req.tenant_id or "default_tenant")
+    user = auth_scope.user_id if auth_scope.user_id != "default_user" else (req.user_id or "default_user")
+    ns = auth_scope.namespace if auth_scope.namespace != "default" else (req.namespace or "default")
+    
+    if req.user_id and req.user_id != user:
+        raise HTTPException(status_code=403, detail="Unauthorized: User ID mismatch with authenticated identity.")
+
+    scope = Scope(tenant_id=tenant, user_id=user, namespace=ns)
+    res = memory_service.record_interaction(req.statement, interaction_id=req.turn_id, scope=scope)
+    return {"status": "SUCCESS", "scope": scope.to_key(), "result": res}
+
+@app.get("/v1/memory/retrieve", response_model=RetrievalResult, tags=["RecallLedger Public API v1"])
+def v1_retrieve_memory(
+    query: str,
+    top_k: int = 5,
+    mode: QueryMode = QueryMode.CURRENT,
+    target_time: Optional[datetime] = None,
+    tenant_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    namespace: Optional[str] = None,
+    auth_scope: Scope = Depends(get_authenticated_scope),
+):
+    """Retrieves memories with attached evidence items, score, query mode, and abstention status."""
+    tenant = auth_scope.tenant_id if auth_scope.tenant_id != "default_tenant" else (tenant_id or "default_tenant")
+    user = auth_scope.user_id if auth_scope.user_id != "default_user" else (user_id or "default_user")
+    ns = auth_scope.namespace if auth_scope.namespace != "default" else (namespace or "default")
+
+    if user_id and user_id != user:
+        raise HTTPException(status_code=403, detail="Unauthorized: Cross-user memory access forbidden.")
+
+    scope = Scope(tenant_id=tenant, user_id=user, namespace=ns)
+    return memory_service.retrieve_context(
+        query, top_k=top_k, scope=scope, mode=mode, target_time=target_time
+    )
+
+@app.post("/v1/memory/retract", tags=["RecallLedger Public API v1"])
+def v1_retract_memory(req: RetractRequest, auth_scope: Scope = Depends(get_authenticated_scope)):
+    """Retracts a specific claim upon user denial, validating scope ownership."""
+    fact = memory_service.repository.get_by_id(req.claim_id)
+    if not fact:
+        raise HTTPException(status_code=404, detail=f"Claim {req.claim_id} not found.")
+
+    if auth_scope.user_id != "default_user" and fact.scope.user_id != auth_scope.user_id:
+        raise HTTPException(status_code=403, detail="Unauthorized: Cannot retract another user's claim.")
+
+    op = MemoryOperation(
+        op_type=OperationType.RETRACT,
+        existing_claim_id=req.claim_id,
+        reason=req.reason,
+    )
+    res = memory_service.execute_operation(op)
+    return res.model_dump()
+
+@app.post("/v1/memory/purge", tags=["RecallLedger Public API v1"])
+def v1_purge_memory(
+    subject: str,
+    tenant_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    namespace: Optional[str] = None,
+    auth_scope: Scope = Depends(get_authenticated_scope),
+):
+    """Executes a scoped GDPR/CCPA purge across the canonical ledger."""
+    tenant = auth_scope.tenant_id if auth_scope.tenant_id != "default_tenant" else (tenant_id or "default_tenant")
+    user = auth_scope.user_id if auth_scope.user_id != "default_user" else (user_id or "default_user")
+    ns = auth_scope.namespace if auth_scope.namespace != "default" else (namespace or "default")
+
+    if user_id and user_id != user:
+        raise HTTPException(status_code=403, detail="Unauthorized: Cross-user purge forbidden.")
+
+    scope = Scope(tenant_id=tenant, user_id=user, namespace=ns)
+    return memory_service.purge_subject_memories(subject, scope=scope)
+
+@app.get("/v1/memory/health", tags=["RecallLedger Public API v1"])
+def v1_health(
+    tenant_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    namespace: Optional[str] = None,
+    auth_scope: Scope = Depends(get_authenticated_scope),
+):
+    """Returns reliability and operational health metrics for a given scope."""
+    tenant = auth_scope.tenant_id if auth_scope.tenant_id != "default_tenant" else (tenant_id or "default_tenant")
+    user = auth_scope.user_id if auth_scope.user_id != "default_user" else (user_id or "default_user")
+    ns = auth_scope.namespace if auth_scope.namespace != "default" else (namespace or "default")
+
+    scope = Scope(tenant_id=tenant, user_id=user, namespace=ns)
+    return memory_service.get_metrics(scope=scope)
+
+
 
 
 

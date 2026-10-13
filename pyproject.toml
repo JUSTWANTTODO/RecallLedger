@@ -1,12 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
-name = "recall-ledger"
+name = "recallledger"
 version = "0.1.0"
-description = "RecallLedger long-conversation memory engine and reliability workbench"
+description = "Inspectable, evidence-grounded long-term memory engine for AI agents"
+readme = "README.md"
+license = "Apache-2.0"
 authors = [
-    {name = "Your Name", email = "your@email.com"},
+    { name = "RecallLedger Contributors" }
+]
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "pydantic>=2.0.0",
 ]
 
-dependencies = [
+[project.scripts]
+recallledger = "recallledger.cli:main"
+
+[project.optional-dependencies]
+adk = [
     "google-adk[gcp,otel-gcp]>=2.6.0,<3.0.0",
     "google-cloud-firestore>=2.19.0",
     "opentelemetry-resourcedetector-gcp<=1.12.0a0",
@@ -20,17 +34,11 @@ dependencies = [
     "a2ui-core>=0.1.1,<0.2.0",
     "sse-starlette>=2.1.0",
 ]
-requires-python = ">=3.11,<3.14"
-
-
-[dependency-groups]
-dev = [
-    "pytest>=9.0.2,<10.0.0",
-    "pytest-asyncio>=1.0.0,<2.0.0",
-    "nest-asyncio>=1.6.0,<2.0.0",
+server = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "sse-starlette>=2.1.0",
 ]
-
-[project.optional-dependencies]
 eval = [
     "google-adk[eval]>=2.6.0,<3.0.0",
     "google-cloud-aiplatform[evaluation]>=1.156.0",
@@ -39,6 +47,16 @@ lint = [
     "ruff>=0.4.6,<1.0.0",
     "ty>=0.0.1a0",
     "codespell>=2.2.0,<3.0.0",
+]
+all = [
+    "recallledger[adk,server,eval,lint]",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2,<10.0.0",
+    "pytest-asyncio>=1.0.0,<2.0.0",
+    "nest-asyncio>=1.6.0,<2.0.0",
 ]
 
 [tool.ruff]
@@ -51,56 +69,22 @@ select = [
     "F",   # pyflakes
     "W",   # pycodestyle warnings
     "I",   # isort
-    "C",  # flake8-comprehensions
+    "C",   # flake8-comprehensions
     "B",   # flake8-bugbear
-    "UP", # pyupgrade
+    "UP",  # pyupgrade
     "RUF", # ruff specific rules
 ]
-ignore = ["E501", "C901", "B006"] # ignore line too long, too complex
+ignore = ["E501", "C901", "B006"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "frontend"]
-
-[tool.ty]
-# ty is Astral's Rust-based type checker (same team as ruff/uv)
-# See: https://docs.astral.sh/ty/
-
-[tool.ty.environment]
-python-version = "3.10"
-
-[tool.ty.src]
-exclude = [".venv/**"]
-
-[tool.ty.rules]
-# Ignore common issues with third-party libraries and dynamic code patterns
-unresolved-import = "ignore"
-unresolved-attribute = "ignore"
-invalid-argument-type = "ignore"
-invalid-assignment = "ignore"
-invalid-return-type = "ignore"
-possibly-missing-attribute = "ignore"
-not-subscriptable = "ignore"
-deprecated = "ignore"
-
-[tool.codespell]
-ignore-words-list = "rouge"
-skip = "./locust_env/*,uv.lock,.venv,./frontend,**/package-lock.json"
-
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
+known-first-party = ["recallledger", "app", "frontend"]
 
 [tool.pytest.ini_options]
 pythonpath = "."
 asyncio_default_fixture_loop_scope = "session"
 
 [tool.hatch.build.targets.wheel]
-packages = ["app","frontend"]
-
-
-
+packages = ["recallledger", "app", "frontend"]
 
 [tool.uv]
 override-dependencies = [
