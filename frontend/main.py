@@ -218,7 +218,6 @@ async def chat(req: Request):
         last_task = None
         got_artifact_update = False
         async for event in a2a_client.send_message(msg):
-            print(f"A2A EVENT: {type(event)} => {event}", flush=True)
             if isinstance(event, tuple):
                 task, update = event
             else:
@@ -228,32 +227,33 @@ async def chat(req: Request):
                 last_task = task
                 if getattr(task, "context_id", None):
                     _contexts[user_id] = task.context_id
-                for artifact in getattr(task, "artifacts", None) or []:
-                    parts.extend(_extract_parts(getattr(artifact, "parts", [])))
 
             if isinstance(update, TaskArtifactUpdateEvent):
                 got_artifact_update = True
                 parts.extend(_extract_parts(update.artifact.parts))
-            elif hasattr(update, "artifact") and hasattr(update.artifact, "parts"):
-                got_artifact_update = True
-                parts.extend(_extract_parts(update.artifact.parts))
-            elif hasattr(update, "parts"):
-                parts.extend(_extract_parts(update.parts))
-            elif hasattr(update, "text"):
-                parts.append({"kind": "text", "text": update.text})
-            elif isinstance(update, dict):
-                if "text" in update:
-                    parts.append({"kind": "text", "text": update["text"]})
-                elif "parts" in update:
-                    parts.extend(_extract_parts(update["parts"]))
 
-        # Non-streaming fallback: pull parts from the final task's artifacts or history.
-        if not parts and last_task is not None:
-            for artifact in getattr(last_task, "artifacts", None) or []:
-                parts.extend(_extract_parts(getattr(artifact, "parts", [])))
-            for msg_item in getattr(last_task, "history", None) or getattr(last_task, "messages", None) or []:
-                if getattr(msg_item, "role", None) != Role.user:
-                    parts.extend(_extract_parts(getattr(msg_item, "parts", [])))
+        # Pull parts from final task: artifacts take precedence; otherwise latest agent message.
+        if not got_artifact_update and last_task is not None:
+            if getattr(last_task, "artifacts", None):
+                for artifact in last_task.artifacts:
+                    parts.extend(_extract_parts(getattr(artifact, "parts", [])))
+            elif getattr(last_task, "history", None):
+                for msg_item in reversed(last_task.history):
+                    if getattr(msg_item, "role", None) != Role.user:
+                        parts.extend(_extract_parts(getattr(msg_item, "parts", [])))
+                        break
+            elif getattr(last_task, "status", None) and getattr(last_task.status, "message", None):
+                parts.extend(_extract_parts(getattr(last_task.status.message, "parts", [])))
+
+        # Deduplicate identical parts so user never receives 3 duplicate replies.
+        unique_parts = []
+        seen_keys = set()
+        for p in parts:
+            key = (p.get("kind"), str(p.get("text")), str(p.get("data")))
+            if key not in seen_keys:
+                seen_keys.add(key)
+                unique_parts.append(p)
+        parts = unique_parts
 
     if not parts:
         parts = [{"kind": "text", "text": "(The agent didn't return a reply.)"}]
